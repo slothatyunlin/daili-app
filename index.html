@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代理排班</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{/* 版面：手機寬單欄，頁首與身分 → 分頁 → 卡片。冷灰紙面、墨藍主色，朱印紅只留給股別章 */
+--bg:#edf0f3;--surface:#fff;--ink:#1a2530;--muted:#586675;--line:#d2d9e0;--accent:#1b5c88;--seal:#b03a28;--ok:#256d4c;--warn:#8f5508;
+--f-display:"Noto Serif TC","Songti TC","PMingLiU",serif;--f-body:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10161c;--surface:#19212a;--ink:#e4eaf0;--muted:#97a5b3;--line:#2b3743;--accent:#73b6e2;--seal:#e58470;--ok:#68c59a;--warn:#e2a850;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10161c;--surface:#19212a;--ink:#e4eaf0;--muted:#97a5b3;--line:#2b3743;--accent:#73b6e2;--seal:#e58470;--ok:#68c59a;--warn:#e2a850;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.6 var(--f-body);-webkit-text-size-adjust:100%}
+main{max-width:560px;margin:0 auto;padding:16px 16px 48px;display:flex;flex-direction:column;gap:16px}
+button,select,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.top h1{font:700 1.75rem/1.2 var(--f-display);margin:0;letter-spacing:.04em;text-wrap:balance}
+.top .sub{margin:4px 0 0;color:var(--muted);font-size:.875rem}
+.who{display:flex;flex-direction:column;gap:4px;font-size:.75rem;color:var(--muted)}
+.who select{padding:6px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font-size:.875rem}
+.who.live{align-items:flex-end;font-size:.875rem;color:var(--ink)}
+.link{border:0;background:none;padding:0;color:var(--accent);font-size:.8125rem;text-decoration:underline;cursor:pointer}
+.demo{margin:0;padding:10px 12px;border-left:3px solid var(--warn);border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--warn) 10%,var(--surface));font-size:.8125rem}
+.busytag{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:5;margin:0;padding:4px 14px;border-radius:999px;background:var(--ink);color:var(--bg);font-size:.8125rem}
+body.busy main{opacity:.6;pointer-events:none}
+.gu{display:inline-grid;place-items:center;min-width:1.55em;height:1.55em;padding:0 .2em;border:1.5px solid var(--seal);border-radius:3px;color:var(--seal);font:700 .875em/1 var(--f-display);white-space:nowrap;vertical-align:-.2em}
+.gu-t{margin-left:2px}
+</style>
+<header class="top">
+  <div>
+    <h1>代理排班</h1>
+    <p class="sub">休假三天以上：徵詢代理、排定兩個股別、累計年度次數</p>
+  </div>
+  <label class="who" id="whoWrap" for="whoami" hidden>目前身分（試用時可切換）
+    <select id="whoami"></select>
+  </label>
+  <div class="who live" id="meWrap" hidden><span id="meName"></span><button type="button" class="link" data-act="refresh">重新整理</button></div>
+</header>
+<p class="demo" id="demoBar" hidden>試用版：以下人員與紀錄都是範例資料，重新整理頁面會還原。正式版改由 LINE 登入辨識身分，不會有「目前身分」選單。<button type="button" class="link" data-act="reset">還原範例資料</button></p>
+<p class="busytag" id="busyTag" role="status" hidden>處理中…</p>
+
+<style>
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:4px;border-radius:10px;background:color-mix(in srgb,var(--ink) 9%,var(--bg));position:sticky;top:8px;z-index:2}
+.tabs button{position:relative;border:0;background:none;padding:10px 2px;border-radius:7px;font-size:.875rem;font-weight:500;color:var(--muted);cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgb(0 0 0/.14)}
+.badge{position:absolute;top:-4px;right:-2px;min-width:1.5em;padding:0 5px;border-radius:999px;background:var(--seal);color:var(--surface);font-size:.75rem;line-height:1.5em;text-align:center}
+</style>
+<nav class="tabs" id="tabs" role="tablist" aria-label="功能" hidden>
+  <button type="button" role="tab" data-tab="needs" id="tab-needs">代理需求</button>
+  <button type="button" role="tab" data-tab="apply" id="tab-apply">申請代理</button>
+  <button type="button" role="tab" data-tab="stats" id="tab-stats">年度統計</button>
+  <button type="button" role="tab" data-tab="roster" id="tab-roster">同事名單</button>
+</nav>
+
+<style>
+.view{display:flex;flex-direction:column;gap:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.card h2{font:700 1.125rem/1.3 var(--f-display);margin:0}
+.card h3{font-size:.8125rem;font-weight:700;margin:0;color:var(--muted)}
+.meta,.note,.hint,.empty{margin:0;font-size:.875rem}
+.note,.hint,.empty{color:var(--muted)}
+.pill,.tag{font-size:.75rem;font-weight:500;padding:2px 10px;border-radius:999px;white-space:nowrap}
+.is-open,.lack{color:var(--warn);background:color-mix(in srgb,var(--warn) 15%,var(--surface))}
+.is-done,.full{color:var(--ok);background:color-mix(in srgb,var(--ok) 15%,var(--surface))}
+.block{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.days{display:flex;flex-wrap:wrap;gap:8px}
+.day{border:1.5px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 12px;cursor:pointer;font-variant-numeric:tabular-nums}
+.day.on{border-color:var(--accent);background:var(--accent);color:var(--surface);font-weight:500}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row.end{justify-content:flex-end}
+.btn{border:1.5px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 14px;font-weight:500;cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.x{border:0;background:none;padding:6px 2px;color:var(--muted);font-size:.8125rem;text-decoration:underline;cursor:pointer}
+.x:disabled{opacity:.35;text-decoration:none;cursor:not-allowed}
+.state{font-size:.8125rem;color:var(--muted)}
+.d{font-variant-numeric:tabular-nums}
+.pickday,.avail{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;font-size:.875rem}
+.pickday{gap:8px}
+.pickday li{display:grid;grid-template-columns:6.2em auto auto minmax(0,1fr);gap:8px;align-items:center}
+.pickday .day{font-size:1rem}
+.avail{gap:6px}
+.avail li{display:grid;grid-template-columns:6.2em minmax(0,1fr) auto;gap:8px;align-items:baseline}
+.slots{display:flex;flex-direction:column;gap:2px}
+.scroll{overflow-x:auto}
+.plan{width:100%;border-collapse:collapse;font-size:.875rem}
+.plan th,.plan td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--line);font-weight:400;white-space:nowrap;font-variant-numeric:tabular-nums}
+.plan thead th{font-weight:700;font-size:.8125rem}
+.plan select{width:100%;min-width:5.5em;padding:6px 8px;border:1.5px solid var(--line);border-radius:6px;background:var(--surface)}
+.lackt{color:var(--warn);font-weight:500}
+.proj{margin:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.8125rem}
+.proj-t{width:100%;color:var(--muted)}
+.chip{padding:1px 9px;border:1px solid var(--line);border-radius:999px;font-variant-numeric:tabular-nums}
+.chip.up{border-color:var(--accent);color:var(--accent)}
+.msg{margin:0;padding:8px 12px;border-radius:8px;font-size:.875rem}
+.msg.good{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,var(--surface))}
+.msg.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 13%,var(--surface))}
+</style>
+<section class="view" id="gate"><p class="empty">載入中…</p></section>
+<section class="view" id="view-needs" role="tabpanel" aria-labelledby="tab-needs" hidden></section>
+
+<style>
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:400px){.fields{grid-template-columns:1fr}}
+.fld{display:flex;flex-direction:column;gap:4px;font-size:.8125rem;color:var(--muted)}
+.fld input,.fld textarea{width:100%;padding:8px 10px;border:1.5px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font-size:1rem}
+.pick{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;display:flex;flex-wrap:wrap;gap:8px 18px}
+.pick legend{padding:0 4px;font-size:.8125rem;color:var(--muted)}
+.ck{display:flex;align-items:center;gap:6px;font-size:.9375rem;font-variant-numeric:tabular-nums}
+.sum{margin:0;font-size:.875rem}
+</style>
+<section class="view" id="view-apply" role="tabpanel" aria-labelledby="tab-apply" hidden></section>
+
+<style>
+.stat-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.stat-head select{padding:6px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--surface)}
+.figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.fig{border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.fig b{display:block;font:700 1.5rem/1.25 var(--f-display);font-variant-numeric:tabular-nums}
+.fig span{font-size:.75rem;color:var(--muted)}
+.person{border-top:1px solid var(--line)}
+.person summary{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) 2.2em;gap:10px;align-items:center;padding:10px 0;cursor:pointer;list-style:none}
+.person summary::-webkit-details-marker{display:none}
+.who2{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.who2 strong{font-weight:500}
+.bar{height:10px;border-radius:5px;background:color-mix(in srgb,var(--ink) 9%,var(--surface));overflow:hidden}
+.bar i{display:block;height:100%;border-radius:5px;background:var(--accent)}
+.person .n{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.person .delta{grid-column:1/-1;font-size:.75rem;color:var(--muted);margin-top:-6px}
+.person ul{margin:0 0 12px;padding-left:1.3em;font-size:.8125rem;color:var(--muted)}
+</style>
+<section class="view" id="view-stats" role="tabpanel" aria-labelledby="tab-stats" hidden></section>
+
+<style>
+.mem{display:grid;grid-template-columns:minmax(0,1fr) 5.2em 5.2em auto auto;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.mem.ro{grid-template-columns:minmax(0,1fr) auto auto}
+.mem .nm{overflow-wrap:anywhere}
+.mem select{width:100%;padding:6px 4px;border:1.5px solid var(--seal);border-radius:8px;background:var(--surface);color:var(--seal);font:700 .9375rem/1.4 var(--f-display)}
+.adm{display:flex;align-items:center;gap:4px;font-size:.75rem;color:var(--muted);white-space:nowrap}
+.steps{margin:0;padding-left:1.3em;display:flex;flex-direction:column;gap:4px;font-size:.875rem}
+@media (max-width:420px){.mem{grid-template-columns:5.2em 5.2em minmax(0,1fr) auto}.mem .nm{grid-column:1/-1}}
+</style>
+<section class="view" id="view-roster" role="tabpanel" aria-labelledby="tab-roster" hidden></section>
+
+</main>
+<script>
+/* ====== 設定：正式上線時只要填這兩行，兩行都空白就是試用版 ====== */
+const CONFIG={
+  LIFF_ID:'',   // LINE Developers Console 裡「Published」的 LIFF ID
+  API_URL:''    // Google Apps Script 部署後的網頁應用程式網址，結尾是 /exec
+};
+
+/* ===== 共用規則（網頁與後端使用同一份） ===== */
+const WD=['日','一','二','三','四','五','六'];
+const toDate=s=>new Date(s+'T00:00:00Z');
+const toStr=d=>d.toISOString().slice(0,10);
+const addDays=(s,n)=>{const d=toDate(s);d.setUTCDate(d.getUTCDate()+n);return toStr(d)};
+const wd=s=>toDate(s).getUTCDay();
+const md=s=>`${+s.slice(5,7)}/${+s.slice(8,10)}（${WD[wd(s)]}）`;
+const rangeDays=(a,b)=>{const out=[];for(let d=a;d<=b&&out.length<31;d=addDays(d,1))out.push(d);return out};
+const validDay=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&!isNaN(toDate(s))&&toStr(toDate(s))===s;
+
+// 某人某年度已確定的代理次數。代理一個股別一天算 1 次，依被代理的日期歸年度。
+function countFor(st,id,year,skipReqId){
+  let n=(st.base&&st.base[year]&&st.base[year][id])||0;
+  for(const r of st.requests){
+    if(r.status!=='confirmed'||r.id===skipReqId||!r.plan)continue;
+    for(const d of r.dates){
+      if(d.slice(0,4)!==String(year))continue;
+      for(const x of(r.plan[d]||[]))if(x===id)n++;
+    }
+  }
+  return n;
+}
+
+// 某人某天勾了哪些股別（0、1），沒填回傳空陣列
+function pickOf(r,id,d){const p=r.responses[id]&&r.responses[id].pick;return(p&&p[d])||[]}
+// 某一天、某個股別有哪些使用中的成員可以代理
+function availSlot(st,r,d,s){
+  return st.members.filter(m=>m.status==='active'&&m.id!==r.applicantId&&pickOf(r,m.id,d).includes(s)).map(m=>m.id);
+}
+// 某一天最多排得出幾個名額（兩股要由不同人代理）
+function fillable(st,r,d){
+  const a=availSlot(st,r,d,0),b=availSlot(st,r,d,1);
+  if(a.length&&b.length&&new Set(a.concat(b)).size>=2)return 2;
+  return a.length||b.length?1:0;
+}
+
+// 公平試排：每天兩個股別各排 1 位不同的人，而且只排在本人勾選的股別。
+// 先排可選人數最少的日子；每天挑「兩人累計次數合計最少」的組合；
+// 相同時避免集中在同一人，再讓之後能代理天數較少的人先排。
+function suggestPlan(st,r){
+  const ids=st.members.map(m=>m.id),added={},plan={},A={};
+  for(const d of r.dates)A[d]=[availSlot(st,r,d,0),availSlot(st,r,d,1)];
+  const yk=(id,d)=>id+'|'+d.slice(0,4);
+  const load=(id,d)=>countFor(st,id,d.slice(0,4),r.id)+(added[yk(id,d)]||0);
+  const size=d=>new Set(A[d][0].concat(A[d][1])).size;
+  const order=r.dates.slice().sort((a,b)=>size(a)-size(b)||(a<b?-1:1));
+  order.forEach((d,i)=>{
+    const later=id=>order.slice(i+1).filter(x=>A[x][0].includes(id)||A[x][1].includes(id)).length;
+    const opts=[];
+    for(const a of A[d][0])for(const b of A[d][1])if(a!==b)opts.push([a,b]);
+    if(!opts.length){for(const a of A[d][0])opts.push([a,null]);for(const b of A[d][1])opts.push([null,b])}
+    const key=o=>{const p=o.filter(Boolean),sum=f=>p.reduce((t,x)=>t+f(x),0);
+      return[sum(x=>load(x,d)),Math.max.apply(null,p.map(x=>load(x,d))),sum(later),sum(x=>ids.indexOf(x))]};
+    opts.sort((x,y)=>{const a=key(x),b=key(y);for(let k=0;k<a.length;k++)if(a[k]!==b[k])return a[k]-b[k];return 0});
+    plan[d]=opts[0]||[null,null];
+    for(const id of plan[d])if(id)added[yk(id,d)]=(added[yk(id,d)]||0)+1;
+  });
+  // 微調：同一股別還有沒排到的人，次數比已排的人少 2 次以上就換人，換到不能再平均為止
+  for(let moved=true,guard=0;moved&&guard<200;guard++){
+    moved=false;
+    for(const d of r.dates)for(let k=0;k<2;k++){
+      const p=plan[d][k];if(!p)continue;
+      const q=A[d][k].filter(id=>!plan[d].includes(id)).sort((a,b)=>load(a,d)-load(b,d))[0];
+      if(q&&load(p,d)-load(q,d)>=2){plan[d][k]=q;added[yk(p,d)]--;added[yk(q,d)]=(added[yk(q,d)]||0)+1;moved=true}
+    }
+  }
+  // 連續兩天都排到、而且兩股都願意代理的人，盡量留在同一個股別
+  let prev=[null,null];
+  for(const d of r.dates){
+    const a=plan[d][0],b=plan[d][1];
+    if(a&&b&&(b===prev[0]||a===prev[1])&&A[d][1].includes(a)&&A[d][0].includes(b))plan[d]=[b,a];
+    prev=plan[d];
+  }
+  return plan;
+}
+
+// 檢查排定結果：同一天兩股排了同一人、還有幾個名額沒人
+function planIssues(r,plan){
+  const dup=[];let empty=0;
+  for(const d of r.dates){
+    const p=(plan&&plan[d])||[null,null];
+    if(p[0]&&p[0]===p[1])dup.push(d);
+    if(!p[0])empty++;
+    if(!p[1])empty++;
+  }
+  return{dup,empty};
+}
+
+// 這個人是否已經出現在任何申請、回覆或安排裡
+function hasHistory(db,id){
+  return db.requests.some(r=>r.applicantId===id||!!r.responses[id]||(!!r.plan&&Object.keys(r.plan).some(d=>r.plan[d].includes(id))));
+}
+// 已經有人負責的股別（停用的人不算）
+function takenUnits(db,exceptId){
+  const out=[];
+  for(const m of db.members)if(m.status!=='left'&&m.id!==exceptId)for(const u of m.units)out.push(u);
+  return out;
+}
+
+// 依身分決定看得到什麼：還沒加入、等待核准的人，拿不到任何排班資料
+function viewFor(db,uid){
+  const m=db.members.find(x=>x.id===uid);
+  if(!m||m.status==='left')return{stage:'new',units:db.units,taken:takenUnits(db),first:!db.members.some(x=>x.status==='active')};
+  if(m.status==='pending')return{stage:'pending',units:m.units};
+  return{stage:'active',me:uid,db:db};
+}
+
+// 所有會改資料的動作都走這裡。不合規定就丟出中文訊息，由畫面顯示。
+function applyAction(db,uid,name,action,p){
+  const E=msg=>{throw new Error(msg)};
+  p=p||{};
+  const me=db.members.find(x=>x.id===uid);
+  const checkUnits=(u,exceptId)=>{
+    if(!Array.isArray(u)||u.length!==2||u[0]===u[1]||!u.every(x=>db.units.includes(x)))E('請選兩個不同的股別。');
+    const t=takenUnits(db,exceptId),hit=u.find(x=>t.includes(x));
+    if(hit)E(`${hit}股已經有人負責，請重新選擇。`);
+  };
+  if(action==='join'){
+    if(me&&me.status!=='left')E('你已經送出過了。');
+    checkUnits(p.units,uid);
+    const first=!db.members.some(x=>x.status==='active');
+    if(me){me.name=name;me.units=p.units.slice();me.status=first?'active':'pending';if(first)me.admin=true}
+    else db.members.push({id:uid,name:name,units:p.units.slice(),admin:first,status:first?'active':'pending'});
+    return;
+  }
+  if(!me||me.status!=='active')E('你還不是名單上的成員。');
+  const admin=()=>{if(!me.admin)E('只有管理者可以做這個動作。')};
+  const R=id=>db.requests.find(r=>r.id===id)||E('找不到這筆申請，可能已經被撤回。');
+  const M=id=>db.members.find(x=>x.id===id)||E('找不到這位成員。');
+  switch(action){
+    case'approve':{admin();const m=M(p.id);
+      if(m.status!=='pending')E('這位成員不在待核准名單。');
+      checkUnits(m.units,m.id);m.status='active';break}
+    case'reject':{admin();const m=M(p.id);
+      if(m.status!=='pending')E('這位成員不在待核准名單。');
+      if(hasHistory(db,m.id))m.status='left';else db.members=db.members.filter(x=>x!==m);break}
+    case'setMember':{admin();const m=M(p.id);
+      if(p.units){checkUnits(p.units,m.id);m.units=p.units.slice()}
+      if(typeof p.admin==='boolean'){
+        if(m.admin&&!p.admin&&db.members.filter(x=>x.admin&&x.status==='active').length<=1)E('至少要保留一位管理者。');
+        m.admin=p.admin;
+      }
+      if(p.status==='left'){if(m.id===uid)E('不能停用自己。');m.status='left';m.admin=false}
+      else if(p.status==='active'){checkUnits(m.units,m.id);m.status='active'}
+      break}
+    case'setUnits':{admin();
+      const u=[];for(const x of(p.units||[])){const v=String(x).trim();if(v&&!u.includes(v))u.push(v)}
+      if(u.length<2)E('股別清單至少要有兩個。');
+      if(u.some(x=>x.length>4))E('股別名稱最多 4 個字。');
+      const miss=takenUnits(db).find(x=>!u.includes(x));
+      if(miss)E(`${miss}股還有人負責，不能從清單拿掉。`);
+      db.units=u;break}
+    case'apply':{
+      const d=[];for(const x of(p.dates||[]))if(!d.includes(x))d.push(x);
+      d.sort();
+      if(d.length<3)E('休假滿 3 天才需要送出代理申請。');
+      if(d.length>31||!d.every(validDay))E('日期不正確，請重新選擇。');
+      if(db.requests.some(r=>r.applicantId===uid&&r.dates.some(x=>d.includes(x))))E('這段期間你已經送過代理申請。');
+      db.requests.unshift({id:'r'+(db.seq++),applicantId:uid,units:me.units.slice(),dates:d,status:'open',plan:null,responses:{}});break}
+    case'withdraw':{const r=R(p.req);
+      if(r.applicantId!==uid&&!me.admin)E('只有申請人或管理者可以撤回。');
+      if(r.status!=='open')E('已排定的申請，要先由管理者按「修改排定」才能撤回。');
+      db.requests=db.requests.filter(x=>x!==r);break}
+    case'answer':{const r=R(p.req);
+      if(r.status!=='open')E('這筆申請已經排定，不能再修改。');
+      if(r.applicantId===uid)E('不能代理自己的假。');
+      const pick={},src=p.pick||{};
+      for(const d of r.dates){const a=[0,1].filter(k=>Array.isArray(src[d])&&src[d].includes(k));if(a.length)pick[d]=a}
+      r.responses[uid]={pick:pick};r.plan=null;break}
+    case'confirm':{admin();const r=R(p.req);
+      if(r.status!=='open')E('這筆申請已經排定。');
+      const plan={},src=p.plan||{};
+      for(const d of r.dates){
+        const x=src[d]||[],a=x[0]||null,b=x[1]||null;
+        if(a&&a===b)E(`${md(d)} 的兩個股別要由不同的人代理。`);
+        [a,b].forEach((id,k)=>{if(id&&!availSlot(db,r,d,k).includes(id))E(`${md(d)} 的安排和同事填寫的內容不符，請重新試排。`)});
+        plan[d]=[a,b];
+      }
+      r.plan=plan;r.status='confirmed';break}
+    case'reopen':{admin();const r=R(p.req);
+      if(r.status!=='confirmed')E('這筆申請還沒排定。');
+      r.status='open';break}
+    default:E('不支援的動作。');
+  }
+}
+/* ===== 共用規則結束 ===== */
+
+
+const DEMO=!CONFIG.LIFF_ID||!CONFIG.API_URL;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const copy=o=>JSON.parse(JSON.stringify(o));
+const todayStr=()=>{const n=new Date();return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}`};
+const freshUi=()=>({tab:'needs',year:todayStr().slice(0,4),draft:{},plan:{},form:{start:'',end:'',off:[]},flash:null,join:[],ask:null,unitsText:null});
+
+let S={stage:'loading'};   // 後端回傳的畫面資料
+let ui=freshUi();          // 只存在這個畫面上的暫時狀態
+let demo=null;             // 試用版的假資料
+let busy=false;
+
+const M=id=>S.db.members.find(m=>m.id===id)||{id:id,name:'（已移除）',units:['？','？'],status:'left'};
+const meM=()=>M(S.me);
+const actives=()=>S.db.members.filter(m=>m.status==='active');
+const reqOf=id=>S.db?S.db.requests.find(r=>r.id===id):null;
+const gu=u=>`<span class="gu">${esc(u)}</span>`;
+const guLabel=u=>`${gu(u)}<span class="gu-t">股</span>`;
+const flashHtml=()=>ui.flash?`<p class="msg ${ui.flash.kind}" role="status">${esc(ui.flash.text)}</p>`:'';
+const say=(text,kind)=>{ui.flash={text:text,kind:kind||'good'}};
+
+/* ── 試用版範例資料 ── */
+function nextMonday(){let d=addDays(todayStr(),1);while(wd(d)!==1)d=addDays(d,1);return d}
+function seedDemo(){
+  const mon=nextMonday(),past=addDays(mon,-14),Y=todayStr().slice(0,4),d=k=>addDays(mon,k),p=k=>addDays(past,k);
+  const U=['甲','乙','丙','丁','戊','己','庚','辛','壬','癸','子','丑','寅','卯','未','申','甲消','乙消'];
+  const members=['怡君','志明','淑芬','家豪','雅婷','建宏','美玲','俊傑'].map((n,i)=>({id:'u'+(i+1),name:n,units:[U[i*2],U[i*2+1]],admin:i===0,status:'active'}));
+  return{me:'u1',db:{units:U,members:members,seq:3,
+    base:{[Y]:{u1:9,u2:7,u3:8,u4:6,u5:8,u6:7,u7:8,u8:7}},
+    requests:[
+      {id:'r2',applicantId:'u2',units:['丙','丁'],dates:[d(0),d(1),d(2),d(3)],status:'open',plan:null,
+       responses:{u3:{pick:{[d(0)]:[0,1],[d(2)]:[0],[d(3)]:[0,1]}},u4:{pick:{[d(0)]:[1],[d(1)]:[0,1],[d(3)]:[1]}},u5:{pick:{[d(1)]:[1],[d(2)]:[0,1],[d(3)]:[0]}}}},
+      {id:'r1',applicantId:'u5',units:['壬','癸'],dates:[p(0),p(1),p(2)],status:'confirmed',
+       responses:{u1:{pick:{[p(0)]:[0]}},u2:{pick:{[p(0)]:[1],[p(2)]:[0,1]}},u3:{pick:{}},u4:{pick:{[p(0)]:[0],[p(1)]:[0]}},u6:{pick:{[p(1)]:[1],[p(2)]:[1]}}},
+       plan:{[p(0)]:['u4','u2'],[p(1)]:['u4','u6'],[p(2)]:['u2','u6']}}]}};
+}
+function demoForm(){const mon=nextMonday();ui.form={start:addDays(mon,7),end:addDays(mon,9),off:[]}}
+
+/* ── 和後端溝通 ── */
+async function call(action,payload){
+  if(DEMO){
+    if(action!=='load'){
+      const m=demo.db.members.find(x=>x.id===demo.me);
+      applyAction(demo.db,demo.me,m?m.name:'新同事',action,payload||{});
+    }
+    return copy(viewFor(demo.db,demo.me));
+  }
+  const res=await fetch(CONFIG.API_URL,{method:'POST',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},
+    body:JSON.stringify({token:liff.getAccessToken(),action:action,payload:payload||{}})});
+  const out=await res.json();
+  if(!out.ok)throw new Error(out.error||'發生錯誤，請再試一次。');
+  return out;
+}
+async function run(action,payload,okMsg){
+  if(busy)return false;
+  busy=true;ui.flash=null;render();
+  try{
+    S=await call(action,payload);
+    cleanDrafts();
+    if(okMsg)say(okMsg);
+    return true;
+  }catch(e){
+    const msg=e instanceof TypeError||e instanceof SyntaxError?'連不上後端，請確認網路後再試一次。':e.message;
+    if(msg==='AUTH')S={stage:'error',error:'登入已經過期。請關閉這個畫面，再從 LINE 重新開啟。'};
+    else if(S.stage==='loading')S={stage:'error',error:msg};
+    else say(msg,'warn');
+    return false;
+  }finally{busy=false;render()}
+}
+// 後端資料更新後，把畫面上已經不適用的暫存內容清掉
+function cleanDrafts(){
+  if(S.stage!=='active')return;
+  for(const id of Object.keys(ui.plan)){
+    const r=reqOf(id);
+    if(!r||r.status!=='open'){delete ui.plan[id];continue}
+    for(const d of r.dates){
+      if(!ui.plan[id][d])ui.plan[id][d]=[null,null];
+      [0,1].forEach(k=>{const v=ui.plan[id][d][k];if(v&&!availSlot(S.db,r,d,k).includes(v))ui.plan[id][d][k]=null});
+    }
+  }
+  for(const id of Object.keys(ui.draft)){const r=reqOf(id);if(!r||r.status!=='open')delete ui.draft[id]}
+  if(!yearList().includes(ui.year))ui.year=todayStr().slice(0,4);
+}
+
+/* ── 還沒進到主畫面時 ── */
+function gateHtml(){
+  if(S.stage==='loading')return `<p class="empty">載入中…</p>`;
+  if(S.stage==='error')return `<article class="card"><h2>暫時無法使用</h2><p class="meta">${esc(S.error)}</p>
+    <div class="row"><button type="button" class="btn primary" data-act="retry">重新載入</button></div></article>`;
+  if(S.stage==='pending')return `<article class="card"><h2>等待管理者核准</h2>
+    <p class="meta">你選的是 ${guLabel(S.units[0])}、${guLabel(S.units[1])}。管理者核准後就能開始使用。</p>
+    <div class="row"><button type="button" class="btn" data-act="refresh">重新整理</button></div></article>`;
+  const free=S.units.filter(u=>!S.taken.includes(u));
+  return `<article class="card"><h2>第一次使用</h2>
+    <p class="meta">請點選你負責的兩個股別。名稱會直接使用你的 LINE 顯示名稱。${S.first?'你是第一位使用者，送出後會成為管理者。':'送出後要等管理者核准。'}</p>
+    ${free.length<2?`<p class="msg warn">股別都已經有人負責了，請聯絡管理者調整名單。</p>`:
+      `<div class="days">${free.map(u=>`<button type="button" class="day${ui.join.includes(u)?' on':''}" aria-pressed="${ui.join.includes(u)}" data-act="joinPick" data-unit="${esc(u)}">${esc(u)}股</button>`).join('')}</div>`}
+    <div class="row"><button type="button" class="btn primary" data-act="join"${ui.join.length===2?'':' disabled'}>送出</button></div></article>`;
+}
+
+/* ── 代理需求 ── */
+function myAnswer(r){
+  const mine=r.responses[S.me],sel=ui.draft[r.id]||(mine?mine.pick:{}),n=mine?Object.keys(mine.pick).length:0;
+  return `<div class="block"><h3>你可以代理哪幾天、哪一股？</h3>
+    <ul class="pickday">${r.dates.map(d=>`<li><span class="d">${md(d)}</span>${[0,1].map(k=>{
+      const on=(sel[d]||[]).includes(k);
+      return `<button type="button" class="day${on?' on':''}" aria-pressed="${on}" data-act="toggle" data-req="${r.id}" data-date="${d}" data-slot="${k}">${esc(r.units[k])}股</button>`;
+    }).join('')}</li>`).join('')}</ul>
+    <p class="hint">兩股都點表示哪一股都可以，一天最多只會排你一股。</p>
+    <div class="row">
+      <button type="button" class="btn primary" data-act="answer" data-req="${r.id}">${mine?'更新填寫':'送出'}</button>
+      <button type="button" class="btn" data-act="none" data-req="${r.id}">這幾天都無法</button>
+      <span class="state">${mine?(n?`已填寫 ${n} 天`:'已填寫：都無法'):'尚未填寫'}</span>
+    </div></div>`;
+}
+function availability(r,waiting){
+  const rows=r.dates.map(d=>{
+    const lack=2-fillable(S.db,r,d);
+    const who=k=>{const n=availSlot(S.db,r,d,k).map(id=>esc(M(id).name));return `<span>${gu(r.units[k])} ${n.length?n.join('、'):'<span class="lackt">沒有人</span>'}</span>`};
+    return `<li><span class="d">${md(d)}</span><span class="slots">${who(0)}${who(1)}</span><span class="tag ${lack?'lack':'full'}">${lack?`還缺 ${lack} 人`:'人數足夠'}</span></li>`;
+  }).join('');
+  return `<div class="block"><h3>填寫情況</h3><ul class="avail">${rows}</ul>
+    <p class="hint">${waiting.length?`尚未填寫：${waiting.map(m=>esc(m.name)).join('、')}`:'所有人都已填寫。'}</p></div>`;
+}
+function projected(r,plan){
+  const add={};
+  for(const d of r.dates)for(const id of(plan[d]||[]))if(id){const k=id+'|'+d.slice(0,4);add[k]=(add[k]||0)+1}
+  return[...new Set(r.dates.map(d=>d.slice(0,4)))].map(y=>`<p class="proj"><span class="proj-t">排定後 ${y} 年累計次數</span>${
+    actives().filter(m=>m.id!==r.applicantId).map(m=>{
+      const a=add[m.id+'|'+y]||0;
+      return `<span class="chip${a?' up':''}">${esc(m.name)} ${countFor(S.db,m.id,y,r.id)+a}${a?`（+${a}）`:''}</span>`;
+    }).join('')}</p>`).join('');
+}
+function planBlock(r){
+  const open=r.status==='open';
+  if(open&&!meM().admin)return `<p class="hint">同事填寫後，由管理者排定每天兩個股別的代理人。</p>`;
+  const plan=open?(ui.plan[r.id]||r.plan):r.plan;
+  if(open&&!plan)return `<div class="block"><h3>排定代理人</h3>
+    <p class="hint">系統只會把人排在他自己勾選的股別，並優先排給今年累計次數最少的人。</p>
+    <div class="row"><button type="button" class="btn primary" data-act="suggest" data-req="${r.id}">依公平原則試排</button></div></div>`;
+  const cell=(d,k)=>{
+    const cur=plan&&plan[d]?plan[d][k]:null;
+    if(!open)return cur?esc(M(cur).name):`<span class="lackt">未定</span>`;
+    return `<select id="plan-${r.id}-${d}-${k}" data-act="pick" data-req="${r.id}" data-date="${d}" data-slot="${k}" aria-label="${md(d)} ${esc(r.units[k])}股代理人"><option value="">未定</option>${
+      availSlot(S.db,r,d,k).map(id=>`<option value="${esc(id)}"${id===cur?' selected':''}>${esc(M(id).name)}</option>`).join('')}</select>`;
+  };
+  let h=`<div class="block"><h3>${open?'排定代理人':'代理安排'}</h3><div class="scroll"><table class="plan">
+    <thead><tr><th scope="col">日期</th><th scope="col">${guLabel(r.units[0])}</th><th scope="col">${guLabel(r.units[1])}</th></tr></thead>
+    <tbody>${r.dates.map(d=>`<tr><th scope="row">${md(d)}</th><td>${cell(d,0)}</td><td>${cell(d,1)}</td></tr>`).join('')}</tbody></table></div>`;
+  if(open){
+    const is=planIssues(r,plan);
+    h+=projected(r,plan);
+    if(is.dup.length)h+=`<p class="msg warn">${is.dup.map(md).join('、')} 的兩個股別排了同一個人，請改成不同的人。</p>`;
+    if(is.empty)h+=`<p class="msg warn">還有 ${is.empty} 個名額沒有人代理。可以先提醒尚未填寫的同事，或確認後另行安排。</p>`;
+    h+=`<div class="row"><button type="button" class="btn primary" data-act="confirm" data-req="${r.id}">確認排定</button><button type="button" class="btn" data-act="suggest" data-req="${r.id}">重新試排</button></div>`;
+  }else if(meM().admin){
+    h+=`<div class="row"><button type="button" class="btn" data-act="reopen" data-req="${r.id}">修改排定</button></div>`;
+  }
+  return h+`</div>`;
+}
+function reqCard(r){
+  const ap=M(r.applicantId),open=r.status==='open',mine=S.me===r.applicantId;
+  const others=actives().filter(m=>m.id!==r.applicantId),waiting=others.filter(m=>!r.responses[m.id]);
+  let h=`<article class="card"><div class="card-head"><h2>${esc(ap.name)} 休假</h2>
+    <span class="pill ${open?'is-open':'is-done'}">${open?`徵詢中 · 已填 ${others.length-waiting.length}/${others.length}`:'已排定'}</span></div>
+    <p class="meta">${md(r.dates[0])} 至 ${md(r.dates[r.dates.length-1])}，需要代理 ${r.dates.length} 天。每天 2 位代理人：${guLabel(r.units[0])}、${guLabel(r.units[1])} 各 1 位。</p>`;
+  if(open&&mine)h+=`<p class="hint">這是你的申請，等同事填寫可以代理的日期和股別。</p>`;
+  if(open&&!mine)h+=myAnswer(r);
+  if(open)h+=availability(r,waiting);
+  h+=planBlock(r);
+  if(open&&(mine||meM().admin)){
+    const k='w:'+r.id,sure=ui.ask===k;
+    h+=`<div class="row end"><button type="button" class="x" data-act="${sure?'withdraw':'ask'}" data-key="${k}" data-req="${r.id}">${sure?'再按一次，確認撤回':'撤回申請'}</button></div>`;
+  }
+  return h+`</article>`;
+}
+function viewNeeds(){
+  const list=S.db.requests.slice().sort((a,b)=>(a.status==='open'?0:1)-(b.status==='open'?0:1)||(a.dates[0]<b.dates[0]?1:-1));
+  return flashHtml()+(list.length?list.map(reqCard).join(''):`<p class="empty">目前沒有代理需求。到「申請代理」送出第一筆。</p>`);
+}
+
+/* ── 申請代理 ── */
+function formDays(){
+  const f=ui.form;
+  if(!validDay(f.start)||!validDay(f.end)||f.end<f.start||f.end>addDays(f.start,30))return[];
+  return rangeDays(f.start,f.end);
+}
+function viewApply(){
+  const me=meM(),f=ui.form,days=formDays(),off=new Set(f.off),on=days.filter(d=>!off.has(d)),ok=on.length>=3;
+  let h=flashHtml()+`<form class="card" id="applyForm" novalidate><h2>申請代理</h2>
+    <p class="meta">申請人：${esc(me.name)}，負責 ${guLabel(me.units[0])}、${guLabel(me.units[1])}</p>
+    <div class="fields">
+      <label class="fld" for="leaveStart">休假第一天<input type="date" id="leaveStart" value="${esc(f.start)}"></label>
+      <label class="fld" for="leaveEnd">休假最後一天<input type="date" id="leaveEnd" value="${esc(f.end)}"></label>
+    </div>`;
+  if(f.start&&f.end&&f.end<f.start)h+=`<p class="msg warn">最後一天不能早於第一天，請重新選擇。</p>`;
+  else if(validDay(f.start)&&f.end>addDays(f.start,30))h+=`<p class="msg warn">一次最多申請 31 天，請縮短日期範圍或分次申請。</p>`;
+  if(days.length)h+=`<fieldset class="pick"><legend>需要代理的日期（不需要代理的日子請取消勾選）</legend>${
+    days.map(d=>`<label class="ck" for="day-${d}"><input type="checkbox" id="day-${d}" data-act="day" data-date="${d}"${off.has(d)?'':' checked'}>${md(d)}</label>`).join('')}</fieldset>`;
+  h+=`<p class="sum">${on.length?`需要代理 ${on.length} 天，共 ${on.length*2} 個代理名額（每天 ${esc(me.units[0])}股、${esc(me.units[1])}股各 1 位）。`:''}${ok?'':'休假滿 3 天才需要送出代理申請。'}</p>
+    <div class="row"><button type="submit" class="btn primary"${ok?'':' disabled'}>送出申請</button></div></form>`;
+  return h;
+}
+
+/* ── 年度統計 ── */
+function yearList(){
+  const s=new Set([todayStr().slice(0,4)].concat(Object.keys(S.db.base||{})));
+  S.db.requests.forEach(r=>r.dates.forEach(d=>s.add(d.slice(0,4))));
+  return[...s].sort();
+}
+function records(id,y){
+  const out=[];
+  for(const r of S.db.requests){
+    if(r.status!=='confirmed'||!r.plan)continue;
+    const ap=M(r.applicantId);
+    for(const d of r.dates){
+      if(d.slice(0,4)!==y)continue;
+      (r.plan[d]||[]).forEach((x,k)=>{if(x===id)out.push({d:d,text:`${md(d)} 代理${ap.name}的${r.units[k]}股`})});
+    }
+  }
+  return out.sort((a,b)=>a.d<b.d?-1:1);
+}
+function statRows(){
+  return S.db.members.map(m=>({m:m,n:countFor(S.db,m.id,ui.year)})).filter(x=>x.m.status==='active'||(x.m.status==='left'&&x.n>0));
+}
+function viewStats(){
+  const y=ui.year,rows=statRows(),total=rows.reduce((s,r)=>s+r.n,0),mean=rows.length?total/rows.length:0;
+  const max=Math.max.apply(null,rows.map(r=>r.n).concat(0)),min=Math.min.apply(null,rows.map(r=>r.n).concat(max));
+  const people=rows.map(x=>{
+    const m=x.m,n=x.n,diff=n-mean,recs=records(m.id,y),base=(S.db.base&&S.db.base[y]&&S.db.base[y][m.id])||0;
+    const delta=Math.abs(diff)<0.05?'與平均相同':`${diff>0?'高於':'低於'}平均 ${Math.abs(diff).toFixed(1)} 次`;
+    return `<details class="person"><summary>
+      <span class="who2"><strong>${esc(m.name)}</strong>${gu(m.units[0])}${gu(m.units[1])}${m.status==='left'?`<span class="tag lack">已停用</span>`:total&&n===min&&max>min?`<span class="tag full">次數最少</span>`:''}</span>
+      <span class="bar" aria-hidden="true"><i style="width:${max?Math.round(n/max*100):0}%"></i></span>
+      <span class="n">${n}</span><span class="delta">${delta}。點開看明細</span></summary>
+      <ul>${base?`<li>範例資料：先前已累計 ${base} 次</li>`:''}${recs.map(v=>`<li>${esc(v.text)}</li>`).join('')}${!base&&!recs.length?'<li>這個年度還沒有代理紀錄</li>':''}</ul></details>`;
+  }).join('');
+  return flashHtml()+`<article class="card">
+    <div class="stat-head"><h2>年度代理次數</h2>
+      <label class="state" for="statYear">年度 <select id="statYear">${yearList().map(v=>`<option value="${v}"${v===y?' selected':''}>${v}</option>`).join('')}</select></label></div>
+    <div class="figs">
+      <div class="fig"><b>${total}</b><span>全科室總次數</span></div>
+      <div class="fig"><b>${mean.toFixed(1)}</b><span>每人平均</span></div>
+      <div class="fig"><b>${max-min}</b><span>最多與最少相差</span></div>
+    </div>
+    <p class="hint">代理一個股別一天算 1 次，所以一天的假會產生 2 次。只計入已排定的安排。</p>
+    <div>${people}</div>
+    <div class="row"><button type="button" class="btn" data-act="copy">複製統計表</button><span class="state">貼到 Excel 或試算表即可分欄</span></div>
+  </article>`;
+}
+
+/* ── 同事名單 ── */
+function viewRoster(){
+  const me=meM(),all=S.db.members,act=actives(),pend=all.filter(m=>m.status==='pending'),left=all.filter(m=>m.status==='left');
+  const ro=(m,tail)=>`<div class="mem ro"><span class="nm">${esc(m.name)}</span><span>${gu(m.units[0])} ${gu(m.units[1])}</span><span class="row">${tail}</span></div>`;
+  const how=`<article class="card"><h2>同事怎麼加入</h2><ol class="steps">
+    <li>把這個 MINI App 的連結貼到工作群組的記事本。</li>
+    <li>同事點開後，同意提供 LINE 基本資料，再點選自己負責的兩個股別。</li>
+    <li>管理者在這一頁按「核准」，他就能開始使用。名稱直接用他的 LINE 顯示名稱。</li></ol></article>`;
+  if(!me.admin)return flashHtml()+`<article class="card"><h2>同事名單</h2><p class="hint">共 ${act.length} 人。只有管理者可以修改。</p>
+    <div>${act.map(m=>ro(m,m.admin?'<span class="tag full">管理者</span>':'')).join('')}</div></article>`+how;
+  let h=flashHtml();
+  if(pend.length)h+=`<article class="card"><h2>待核准</h2><div>${pend.map(m=>ro(m,
+    `<button type="button" class="btn primary" data-act="approve" data-mem="${esc(m.id)}">核准</button><button type="button" class="btn" data-act="reject" data-mem="${esc(m.id)}">拒絕</button>`)).join('')}</div></article>`;
+  const opts=(m,i)=>{
+    const t=takenUnits(S.db,m.id);
+    return S.db.units.filter(u=>u===m.units[i]||(!t.includes(u)&&u!==m.units[1-i])).map(u=>`<option value="${esc(u)}"${u===m.units[i]?' selected':''}>${esc(u)}股</option>`).join('');
+  };
+  h+=`<article class="card"><h2>同事名單</h2>
+    <p class="hint">名稱來自每個人的 LINE 顯示名稱，會自動更新。目前共 ${act.length} 人。</p>
+    <div>${act.map(m=>{
+      const k='l:'+m.id,sure=ui.ask===k,id=esc(m.id);
+      return `<div class="mem"><span class="nm">${esc(m.name)}</span>
+        <select id="mem-u0-${id}" data-mem="${id}" data-f="u0" aria-label="${esc(m.name)}的第一個股別">${opts(m,0)}</select>
+        <select id="mem-u1-${id}" data-mem="${id}" data-f="u1" aria-label="${esc(m.name)}的第二個股別">${opts(m,1)}</select>
+        <label class="adm" for="mem-adm-${id}"><input type="checkbox" id="mem-adm-${id}" data-mem="${id}" data-f="admin"${m.admin?' checked':''}>管理者</label>
+        <button type="button" class="x" data-act="${sure?'leave':'ask'}" data-key="${esc(k)}" data-mem="${id}"${m.id===S.me?' disabled':''}>${sure?'確認停用':'停用'}</button></div>`;
+    }).join('')}</div>
+    ${left.length?`<h3>已停用（調離或不再使用的同事，紀錄仍會保留）</h3><div>${left.map(m=>ro(m,`<button type="button" class="x" data-act="restore" data-mem="${esc(m.id)}">恢復</button>`)).join('')}</div>`:''}
+  </article>
+  <article class="card"><h2>股別清單</h2>
+    <label class="fld" for="unitsText">用頓號分開，目前 ${S.db.units.length} 個<textarea id="unitsText" rows="3">${esc(ui.unitsText==null?S.db.units.join('、'):ui.unitsText)}</textarea></label>
+    <div class="row"><button type="button" class="btn" data-act="saveUnits">儲存股別清單</button></div></article>`;
+  return h+how;
+}
+
+/* ── 繪製 ── */
+const VIEWS={needs:viewNeeds,apply:viewApply,stats:viewStats,roster:viewRoster};
+function render(){
+  const act=S.stage==='active';
+  document.body.classList.toggle('busy',busy);
+  $('busyTag').hidden=!busy;
+  $('demoBar').hidden=!DEMO;
+  $('whoWrap').hidden=!DEMO;
+  $('meWrap').hidden=DEMO||!act;
+  if(DEMO&&demo){
+    const ms=demo.db.members.filter(m=>m.status!=='left');
+    $('whoami').innerHTML=ms.map(m=>`<option value="${esc(m.id)}"${m.id===demo.me?' selected':''}>${esc(m.name)}${m.admin?'（管理者）':m.status==='pending'?'（待核准）':''}</option>`).join('')
+      +(ms.some(m=>m.id==='uNew')?'':`<option value="uNew"${demo.me==='uNew'?' selected':''}>新同事（第一次開啟）</option>`);
+  }
+  if(!DEMO&&act){const m=meM();$('meName').innerHTML=`${esc(m.name)} ${gu(m.units[0])}${gu(m.units[1])}`}
+  $('tabs').hidden=!act;
+  $('gate').hidden=act;
+  $('gate').innerHTML=act?'':flashHtml()+gateHtml();
+  const todo=act?S.db.requests.filter(r=>r.status==='open'&&r.applicantId!==S.me&&!r.responses[S.me]).length:0;
+  $('tab-needs').innerHTML=`代理需求${todo?`<span class="badge" aria-label="${todo} 件待填寫">${todo}</span>`:''}`;
+  for(const t in VIEWS){
+    const on=act&&ui.tab===t;
+    $('tab-'+t).setAttribute('aria-selected',on);
+    $('view-'+t).hidden=!on;
+    $('view-'+t).innerHTML=on?VIEWS[t]():'';
+  }
+}
+const toTop=()=>{try{window.scrollTo(0,0)}catch(err){}};
+
+/* ── 操作 ── */
+document.addEventListener('click',async e=>{
+  const t=e.target.closest('button[data-act],button[data-tab]');
+  if(!t||busy)return;
+  const a=t.dataset.act,r=t.dataset.req?reqOf(t.dataset.req):null,mem=t.dataset.mem;
+  if(a!=='withdraw'&&a!=='leave')ui.ask=null;
+  if(t.dataset.tab){ui.tab=t.dataset.tab;ui.flash=null;render();toTop();return}
+  switch(a){
+    case'reset':demo=seedDemo();ui=freshUi();demoForm();await run('load');break;
+    case'refresh':await run('load');break;
+    case'retry':location.reload();break;
+    case'ask':ui.ask=t.dataset.key;ui.flash=null;render();break;
+    case'joinPick':{const u=t.dataset.unit;ui.join=ui.join.includes(u)?ui.join.filter(x=>x!==u):ui.join.concat(u).slice(-2);render();break}
+    case'join':if(await run('join',{units:ui.join})){ui.join=[];render()}break;
+    case'toggle':{
+      const cur=copy(ui.draft[r.id]||(r.responses[S.me]?r.responses[S.me].pick:{})),d=t.dataset.date,k=+t.dataset.slot,x=cur[d]||[];
+      cur[d]=x.includes(k)?x.filter(v=>v!==k):x.concat(k).sort();
+      if(!cur[d].length)delete cur[d];
+      ui.draft[r.id]=cur;ui.flash=null;render();break}
+    case'answer':{
+      const sel=ui.draft[r.id]||(r.responses[S.me]?r.responses[S.me].pick:{}),n=Object.keys(sel).length;
+      if(!n){say('請先點選可以代理的日期和股別。如果都不行，請按「這幾天都無法」。','warn');render();break}
+      if(await run('answer',{req:r.id,pick:sel},`已送出，你可以代理 ${n} 天。`)){delete ui.draft[r.id];render()}
+      break}
+    case'none':if(await run('answer',{req:r.id,pick:{}},'已記錄：這幾天都無法代理。')){delete ui.draft[r.id];render()}break;
+    case'suggest':ui.plan[r.id]=suggestPlan(S.db,r);ui.flash=null;render();break;
+    case'confirm':{
+      const plan=ui.plan[r.id]||r.plan;
+      if(planIssues(r,plan).dup.length)break;
+      await run('confirm',{req:r.id,plan:plan},'已排定，次數已計入年度統計。');break}
+    case'reopen':{
+      const keep=copy(r.plan);
+      if(await run('reopen',{req:r.id})){ui.plan[r.id]=keep;cleanDrafts();render()}
+      break}
+    case'withdraw':ui.ask=null;await run('withdraw',{req:t.dataset.req},'已撤回申請。');break;
+    case'approve':await run('approve',{id:mem},'已核准，這位同事可以開始使用了。');break;
+    case'reject':await run('reject',{id:mem},'已拒絕這筆加入申請。');break;
+    case'leave':ui.ask=null;await run('setMember',{id:mem,status:'left'},'已停用，過去的紀錄仍然保留。');break;
+    case'restore':await run('setMember',{id:mem,status:'active'},'已恢復。');break;
+    case'saveUnits':{
+      const list=(ui.unitsText==null?S.db.units.join('、'):ui.unitsText).split(/[、,，\s]+/);
+      if(await run('setUnits',{units:list},'股別清單已更新。')){ui.unitsText=null;render()}
+      break}
+    case'copy':{
+      const text=['LINE 名稱\t股別\t'+ui.year+' 年代理次數'].concat(statRows().map(x=>`${x.m.name}\t${x.m.units.join('、')}\t${x.n}`)).join('\n');
+      const done=()=>{say('已複製統計表。');render()},fail=()=>{say('這個瀏覽器不允許複製，請改用截圖。','warn');render()};
+      try{navigator.clipboard.writeText(text).then(done,fail)}catch(err){fail()}
+      break}
+  }
+});
+document.addEventListener('change',async e=>{
+  const t=e.target,f=ui.form;
+  if(busy)return;
+  if(t.id==='whoami'){
+    demo.me=t.value;ui.draft={};ui.plan={};ui.join=[];ui.ask=null;ui.unitsText=null;
+    await run('load');
+  }
+  else if(t.id==='statYear'){ui.year=t.value;render()}
+  else if(t.id==='leaveStart'||t.id==='leaveEnd'){
+    f[t.id==='leaveStart'?'start':'end']=t.value;
+    f.off=formDays().filter(d=>wd(d)===0||wd(d)===6);
+    render();
+  }
+  else if(t.dataset.act==='day'){const d=t.dataset.date;f.off=t.checked?f.off.filter(x=>x!==d):f.off.concat(d);render()}
+  else if(t.dataset.act==='pick'){
+    const r=reqOf(t.dataset.req);
+    if(!ui.plan[r.id])ui.plan[r.id]=copy(r.plan);
+    ui.plan[r.id][t.dataset.date][+t.dataset.slot]=t.value||null;
+    render();
+  }
+  else if(t.dataset.mem&&t.dataset.f){
+    const m=M(t.dataset.mem),k=t.dataset.f;
+    if(k==='admin')await run('setMember',{id:m.id,admin:t.checked},t.checked?`${m.name} 已設為管理者。`:`${m.name} 不再是管理者。`);
+    else{const u=m.units.slice();u[k==='u0'?0:1]=t.value;await run('setMember',{id:m.id,units:u},`已更新 ${m.name} 的股別。`)}
+  }
+});
+document.addEventListener('input',e=>{if(e.target.id==='unitsText')ui.unitsText=e.target.value});
+document.addEventListener('submit',async e=>{
+  if(e.target.id!=='applyForm')return;
+  e.preventDefault();
+  const off=new Set(ui.form.off),dates=formDays().filter(d=>!off.has(d));
+  if(dates.length<3||busy)return;
+  if(await run('apply',{dates:dates},'已送出申請，同事現在可以填寫可以代理的日期和股別。')){
+    ui.form={start:'',end:'',off:[]};ui.tab='needs';render();toTop();
+  }
+});
+// 正式版：回到這個畫面時自動抓最新資料
+document.addEventListener('visibilitychange',()=>{if(!DEMO&&!document.hidden&&S.stage!=='loading'&&S.stage!=='error'&&!busy)run('load')});
+
+/* ── 啟動 ── */
+function loadScript(src){
+  return new Promise((ok,fail)=>{const s=document.createElement('script');s.src=src;s.charset='utf-8';s.onload=ok;s.onerror=()=>fail(new Error('無法載入 LINE 登入元件'));document.head.appendChild(s)});
+}
+async function boot(d){
+  if(DEMO){
+    if(d&&d.v===2&&d.demo&&d.ui){demo=d.demo;ui=d.ui}else{demo=seedDemo();demoForm()}
+    await run('load');
+    return;
+  }
+  document.title='代理排班';
+  if(d&&d.v===2&&d.ui)ui=d.ui;
+  try{
+    await loadScript('https://static.line-scdn.net/liff/edge/2/sdk.js');
+    await liff.init({liffId:CONFIG.LIFF_ID});
+    if(!liff.isLoggedIn()){liff.login({redirectUri:location.href});return}
+  }catch(err){
+    S={stage:'error',error:'LINE 登入沒有成功：'+((err&&err.message)||err)};render();return;
+  }
+  await run('load');
+}
+window.claude?.hot?.snapshot(()=>({v:2,demo:demo,ui:ui}));
+render();
+window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data??{});
+</script>
+</body>
+</html>
